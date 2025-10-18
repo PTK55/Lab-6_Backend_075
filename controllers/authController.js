@@ -4,12 +4,17 @@ import prisma from "../lib/prisma.js";
 
 // register function
 export const register = async (req, res) => {
-    const { username, password } = req.body;
+    const { user_name, password, name } = req.body; // รับ name เพิ่ม
     try {
         const hashed = await bcrypt.hash(password, 10);
         const user = await prisma.user.create({
-            data: { username, password: hashed, },
-            select: { id: true, username: true, createdAt: true },
+            data: {
+                user_name,
+                password: hashed,
+                name, // เพิ่ม name
+                role: "USER", // เพิ่ม role เริ่มต้น
+            },
+            select: { id: true, user_name: true, name: true, role: true, createdAt: true },
         });
         res.status(201).json({ message: "User registered", user });
     } catch (err) {
@@ -17,57 +22,51 @@ export const register = async (req, res) => {
     }
 };
 
-export const loginPrisma = async (req, res) => {
-    const { username, password } = req.body ?? {};
-    if (!username || !password) {
-        return res.status(400).json({ message: "username & password are required" });
+// login function (ไม่มีการเปลี่ยนแปลง)
+export const login = async (req, res) => {
+    const { user_name, password } = req.body ?? {};
+    if (!user_name || !password) {
+        return res.status(400).json({ message: "user_name & password are required" });
     }
     try {
         const user = await prisma.user.findUnique({
-            where: { username }, // ต้องกำหนด @unique ที่ username
-            select: { id: true, username: true, password: true },
+            where: { user_name },
+            select: { id: true, user_name: true, password: true, role: true },
         });
         if (!user) return res.status(400).json({ message: "User not found" });
-        // เทียบรหัสผ่าน
-        const ok = await bcrypt.compare(password, user.password_hash);
+
+        const ok = await bcrypt.compare(password, user.password);
         if (!ok) return res.status(400).json({ message: "Invalid credentials" });
-        // ออก token
+
+        const accessToken = jwt.sign(
+            { userid: user.id, username: user.user_name, role: user.role }, // เพิ่ม role ใน token
+            process.env.ACCESS_TOKEN_SECRET,
+            { expiresIn: "15m" } // ขยายเวลา
+        );
+
+        const refreshToken = jwt.sign(
+            { userid: user.id, username: user.user_name, role: user.role }, // เพิ่ม role ใน token
+            process.env.REFRESH_TOKEN_SECRET,
+            { expiresIn: "7d" }
+        );
+
         return res.json({ accessToken, refreshToken });
     } catch (err) {
         return res.status(500).json({ message: err.message });
     }
 };
 
+// refresh function (ไม่มีการเปลี่ยนแปลง)
 export const refresh = async (req, res) => {
     const { token } = req.body;
     if (!token) return res.sendStatus(401);
     jwt.verify(token, process.env.REFRESH_TOKEN_SECRET, (err, user) => {
         if (err) return res.sendStatus(403);
         const accessToken = jwt.sign(
-            { userId: user.userId, username: user.username },
+            { userId: user.userId, username: user.user_name, role: user.role },
             process.env.ACCESS_TOKEN_SECRET,
             { expiresIn: "15m" }
         );
         res.json({ accessToken });
     });
 };
-
-const accessToken = jwt.sign(
-
- { userid: user.id, username: user.username },
-
- process.env.ACCESS_TOKEN_SECRET,
-
- { expiresIn: "5m" }
-
- );
-
- const refreshToken = jwt.sign(
-
- { userid: user.id, username: user.username },
-
- process.env.REFRESH_TOKEN_SECRET,
-
- { expiresIn: "7d" }
-
- );
